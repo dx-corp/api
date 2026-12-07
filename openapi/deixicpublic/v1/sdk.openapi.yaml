@@ -2022,6 +2022,46 @@ components:
           format: int64
       title: Audit
       additionalProperties: false
+    deixicpublic.v1.AuditRequestActivity:
+      type: object
+      properties:
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/deixicpublic.v1.AuditRequestChange'
+          title: changes
+        reviews:
+          type: array
+          items:
+            $ref: '#/components/schemas/deixicpublic.v1.AuditRequestEvidenceReview'
+          title: reviews
+        truncated:
+          type: boolean
+          title: truncated
+          description: True if retained changes, reviews, or the evidence page were truncated.
+      title: AuditRequestActivity
+      additionalProperties: false
+    deixicpublic.v1.AuditRequestChange:
+      type: object
+      properties:
+        revision:
+          type:
+            - integer
+            - string
+          title: revision
+          format: int64
+        changedAt:
+          type: string
+          title: changed_at
+        changedBy:
+          type: string
+          title: changed_by
+        status:
+          type: string
+          title: status
+          description: Empty when the edit left the request's status unchanged.
+      title: AuditRequestChange
+      additionalProperties: false
     deixicpublic.v1.AuditRequestCounts:
       type: object
       properties:
@@ -2041,6 +2081,35 @@ components:
           type: integer
           title: accepted
       title: AuditRequestCounts
+      additionalProperties: false
+    deixicpublic.v1.AuditRequestEvidenceReview:
+      type: object
+      properties:
+        reviewId:
+          type: string
+          title: review_id
+        submissionId:
+          type: string
+          title: submission_id
+        verdict:
+          type: string
+          title: verdict
+        note:
+          type: string
+          title: note
+        reviewedBy:
+          type: string
+          title: reviewed_by
+        reviewedAt:
+          type: string
+          title: reviewed_at
+        current:
+          type: boolean
+          title: current
+        sealedEvidence:
+          type: boolean
+          title: sealed_evidence
+      title: AuditRequestEvidenceReview
       additionalProperties: false
     deixicpublic.v1.AuditRequestItem:
       type: object
@@ -3391,6 +3460,10 @@ components:
         itemId:
           type: string
           title: item_id
+        includeActivity:
+          type: boolean
+          title: include_activity
+          description: Include activity for an item bound to an evidence request.
       title: GetAuditRequestItemRequest
       additionalProperties: false
     deixicpublic.v1.GetAuditRequestItemResponse:
@@ -3399,6 +3472,10 @@ components:
         request:
           title: request
           $ref: '#/components/schemas/deixicpublic.v1.AuditRequestItem'
+        activity:
+          title: activity
+          description: Present when activity was requested and the item is bound to a request.
+          $ref: '#/components/schemas/deixicpublic.v1.AuditRequestActivity'
       title: GetAuditRequestItemResponse
       additionalProperties: false
     deixicpublic.v1.GetAuditResponse:
