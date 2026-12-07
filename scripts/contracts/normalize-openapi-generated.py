@@ -16,7 +16,10 @@ Protobuf enum validation uses numeric values while generated enum schemas use
 symbolic strings. Resolve numeric restrictions through Buf descriptors so the
 field constraint and referenced schema accept the same values.
 
-Finally, protobuf ``bytes`` validation applies to decoded bytes while OpenAPI
+Inclusive integer bounds of zero are omitted by the generator. Restore them
+from the same resolved descriptors used for enum constraints.
+
+Protobuf ``bytes`` validation applies to decoded bytes while OpenAPI
 ``format: byte`` values are base64 strings. Translate raw byte limits to their
 encoded string lengths so generated OpenAPI clients accept every payload the
 protobuf contract accepts.
@@ -275,20 +278,95 @@ def descriptor_enum_values(image: dict) -> dict[str, dict[int, list[str]]]:
     return result
 
 
+# Buf JSON encodes 64-bit integers as strings, including an explicit zero.
+INTEGER_RULES = {
+    "int32", "int64", "uint32", "uint64", "sint32", "sint64",
+    "fixed32", "fixed64", "sfixed32", "sfixed64",
+}
+ZeroBounds = dict[str, dict[tuple[str, ...], tuple[str, ...]]]
+
+
+def descriptor_zero_bounds(image: dict) -> ZeroBounds:
+    result: ZeroBounds = {}
+
+    def collect(message: str, path: tuple[str, ...], rules: dict) -> None:
+        for kind in INTEGER_RULES.intersection(rules):
+            bounds = tuple(keyword for rule, keyword in (("gte", "minimum"), ("lte", "maximum"))
+                           if rules[kind].get(rule) in (0, "0"))
+            if bounds:
+                result.setdefault(message, {})[path] = bounds
+        if "items" in rules.get("repeated", {}):
+            collect(message, (*path, "items"), rules["repeated"]["items"])
+        if "values" in rules.get("map", {}):
+            collect(message, (*path, "additionalProperties"), rules["map"]["values"])
+
+    def visit(messages: list[dict], prefix: str) -> None:
+        for message in messages:
+            name = prefix + message["name"]
+            for field in message.get("field", []):
+                rules = field.get("options", {}).get("[buf.validate.field]", {})
+                collect(name, (field["jsonName"],), rules)
+            visit(message.get("nestedType", []), name + ".")
+
+    for file in image.get("file", []):
+        package = file.get("package", "")
+        visit(file.get("messageType", []), package + "." if package else "")
+    return result
+
+
+def _restore_zero_bounds(lines: list[str], bounds: ZeroBounds) -> list[str]:
+    """Apply descriptor bounds at their property, array item or map value in the generated YAML."""
+    output = []
+    fields = {}
+    properties_indent = None
+    path: list[str] = []
+    for index, line in enumerate(lines):
+        output.append(line)
+        indent = _indent(line)
+        key = _mapping_key(line)
+        if indent <= 4:
+            fields = bounds.get(key, {}) if indent == 4 else {}
+            properties_indent = None
+        if not fields:
+            continue
+        # Property definitions appear both on the message and in its oneOf branches.
+        if (indent == 6 and key == "properties") or (indent == 8 and line.strip() == "- properties:"):
+            properties_indent = 8 if indent == 6 else 12
+            path.clear()
+            continue
+        if properties_indent is None or indent < properties_indent:
+            properties_indent = None
+            continue
+        depth = (indent - properties_indent) // 2
+        del path[depth:]
+        if key is None or len(path) != depth:
+            continue
+        path.append(key)
+        expected = fields.get(tuple(path))
+        if expected:
+            end = index + 1
+            while end < len(lines) and _indent(lines[end]) > indent:
+                end += 1
+            present = {entry.strip().partition(":")[0] for entry in lines[index + 1:end]
+                       if _indent(entry) == indent + 2}
+            output.extend(" " * (indent + 2) + keyword + ": 0\n"
+                          for keyword in expected if keyword not in present)
+    return output
+
+
 @cache
-def _protobuf_enum_values() -> dict[str, dict[int, list[str]]]:
-    # Buf supplies resolved descriptors from the same source and locked imports
-    # as generation. Never infer enum numbers from their declaration order.
+def _protobuf_constraints() -> tuple[dict[str, dict[int, list[str]]], ZeroBounds]:
     completed = subprocess.run(
         ["buf", "build", "--as-file-descriptor-set", "-o", "-#format=json"],
         cwd=Path(__file__).resolve().parents[2],
         check=True, capture_output=True, text=True,
     )
-    return descriptor_enum_values(json.loads(completed.stdout))
+    image = json.loads(completed.stdout)
+    return descriptor_enum_values(image), descriptor_zero_bounds(image)
 
 
 def _normalize_enum_constraints(
-    lines: list[str], enum_values: dict[str, dict[int, list[str]]] | None,
+    lines: list[str], enum_values: dict[str, dict[int, list[str]]],
 ) -> tuple[list[str], bool]:
     output = list(lines)
     changed = False
@@ -321,11 +399,10 @@ def _normalize_enum_constraints(
             ), None)
             if reference is None:
                 continue
-            values = enum_values if enum_values is not None else _protobuf_enum_values()
             name = reference.group(1)
-            if name not in values or any(number not in values[name] for number in numbers):
+            if name not in enum_values or any(number not in enum_values[name] for number in numbers):
                 raise ValueError(f"Unresolved protobuf enum constraint for {name}: {numbers}")
-            symbols = [symbol for number in numbers for symbol in values[name][number]]
+            symbols = [symbol for number in numbers for symbol in enum_values[name][number]]
             output[index + 1:end] = [" " * (indent + 2) + f"- {symbol}\n" for symbol in symbols]
             changed = True
     return output, changed
@@ -333,6 +410,7 @@ def _normalize_enum_constraints(
 
 def normalize(
     path: Path, enum_values: dict[str, dict[int, list[str]]] | None = None,
+    zero_bounds: ZeroBounds | None = None,
 ) -> bool:
     lines = path.read_text().splitlines(keepends=True)
     output: list[str] = []
@@ -365,8 +443,16 @@ def normalize(
     changed = changed or lifted
     output, byte_lengths = _normalize_byte_lengths(output)
     changed = changed or byte_lengths
+    if enum_values is None:
+        enum_values = _protobuf_constraints()[0]
+    if zero_bounds is None:
+        zero_bounds = _protobuf_constraints()[1]
     output, enums = _normalize_enum_constraints(output, enum_values)
     changed = changed or enums
+    if zero_bounds:
+        bounded = _restore_zero_bounds(output, zero_bounds)
+        changed = changed or bounded != output
+        output = bounded
     if changed:
         path.write_text("".join(output))
     return changed
