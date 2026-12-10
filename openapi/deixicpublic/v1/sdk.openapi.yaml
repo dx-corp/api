@@ -4398,6 +4398,15 @@ components:
         archived:
           type: boolean
           title: archived
+        pageSize:
+          type: integer
+          title: page_size
+          format: int32
+          description: Threads per page; zero means 50, at most 200.
+        pageToken:
+          type: string
+          title: page_token
+          description: Opaque; pass next_page_token from the previous page.
       title: ListThreadsRequest
       additionalProperties: false
     deixicpublic.v1.ListThreadsResponse:
@@ -4408,6 +4417,10 @@ components:
           items:
             $ref: '#/components/schemas/deixicpublic.v1.Thread'
           title: threads
+        nextPageToken:
+          type: string
+          title: next_page_token
+          description: Empty when there are no more threads.
       title: ListThreadsResponse
       additionalProperties: false
     deixicpublic.v1.ModelSelection:
