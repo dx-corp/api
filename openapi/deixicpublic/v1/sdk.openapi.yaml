@@ -1670,6 +1670,46 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/deixicpublic.v1.GetAuditRequestItemResponse'
+  /deixicpublic.v1.DeixicPublicService/RecordSignals:
+    post:
+      tags:
+        - deixicpublic.v1.DeixicPublicService
+      summary: RecordSignals
+      description: |-
+        Security signals the customer's own app saw. Takes only a key bound to one
+         workspace and one app, which names both; the request names neither.
+         Available from the first SDK release that includes it. Until then the call
+         may be refused.
+      operationId: deixicpublic.v1.DeixicPublicService.RecordSignals
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/deixicpublic.v1.RecordSignalsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/deixicpublic.v1.RecordSignalsResponse'
 components:
   schemas:
     deixicpublic.v1.BusinessFieldKind:
@@ -1885,6 +1925,35 @@ components:
         - WAITING_REASON_USER_INPUT
         - WAITING_REASON_CLIENT_TOOL
         - WAITING_REASON_EXTERNAL_RETRY
+    deixicpublic.v1.AppSignal:
+      type: object
+      properties:
+        type:
+          type: string
+          title: type
+          description: sign_up, sign_in_failed, privileged_refused, key_created or decoy_touched.
+        occurredAt:
+          title: occurred_at
+          description: At most an hour ago.
+          $ref: '#/components/schemas/google.protobuf.Timestamp'
+        count:
+          type: integer
+          title: count
+          description: Events this signal stands for, at most 100,000; 0 means 1.
+        address:
+          type: string
+          title: address
+          description: The visitor's address as the app's framework resolved it.
+        accountId:
+          type: string
+          title: account_id
+          description: The app's own opaque id for the account. Never an email address.
+        route:
+          type: string
+          title: route
+          description: The route's template, never the path as requested.
+      title: AppSignal
+      additionalProperties: false
     deixicpublic.v1.ArchiveThreadRequest:
       type: object
       properties:
@@ -4569,6 +4638,57 @@ components:
           type: boolean
           title: applied
       title: ReconcileComplianceLibraryResponse
+      additionalProperties: false
+    deixicpublic.v1.RecordSignalsRequest:
+      type: object
+      properties:
+        batchId:
+          type: string
+          title: batch_id
+          description: Repeated by a retry, so a batch is counted once.
+        signals:
+          type: array
+          items:
+            $ref: '#/components/schemas/deixicpublic.v1.AppSignal'
+          title: signals
+          description: At most 200; the rest are refused.
+        dropped:
+          type:
+            - integer
+            - string
+          title: dropped
+          format: int64
+          description: Signals this process dropped since its last accepted batch.
+      title: RecordSignalsRequest
+      additionalProperties: false
+      description: |-
+        Addresses and account ids are kept for up to 48 hours. If they become part of
+         an incident, they are kept until someone closes it; the account ids are then
+         removed, and the full address is removed 30 days later.
+    deixicpublic.v1.RecordSignalsResponse:
+      type: object
+      properties:
+        accepted:
+          type: integer
+          title: accepted
+        refused:
+          type: array
+          items:
+            $ref: '#/components/schemas/deixicpublic.v1.RefusedSignals'
+          title: refused
+      title: RecordSignalsResponse
+      additionalProperties: false
+    deixicpublic.v1.RefusedSignals:
+      type: object
+      properties:
+        reason:
+          type: string
+          title: reason
+          description: unknown_type, outside_time_window, no_source or over_batch_limit.
+        count:
+          type: integer
+          title: count
+      title: RefusedSignals
       additionalProperties: false
     deixicpublic.v1.RenameThreadRequest:
       type: object
